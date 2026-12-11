@@ -9,7 +9,7 @@ from numpy.linalg import lstsq # from scipy.linalg import lstsq
 
 ##########################################################################
 # Dense / batched S-Map : additional imports
-from numpy        import array, einsum, empty, finfo, hstack, inf, maximum, ones
+from numpy        import array, einsum, empty, finfo, hstack, maximum, ones
 from numpy        import partition, sqrt, take_along_axis, triu_indices 
 from numpy.linalg import eigh
 from scipy.spatial.distance import cdist
@@ -173,7 +173,7 @@ class SMap( EDMClass ):
         embedding = self.Embedding.to_numpy() # reference to ndarray
 
         # Average distance per prediction row over FINITE (valid)
-        # neighbors only : inf padding slots are excluded. Rows with no
+        # neighbors only : nan padding slots are excluded. Rows with no
         # finite neighbor yield nan, which flags an empty (skipped) row.
         finite      = isfinite( self.knn_distances )
         finite_cnt  = finite.sum( axis = 1 )
@@ -222,7 +222,7 @@ class SMap( EDMClass ):
             if isnan( distRowMean[ row ] ) :
                 continue
 
-            # Valid slots : finite distance (exclude inf padding) and
+            # Valid slots : finite distance (exclude nan padding) and
             # when the target has nan finite target value. Using the
             # finiteness mask (not the weight) makes padding inert
             # independently of theta so theta == 0 needs no special case.
@@ -244,7 +244,7 @@ class SMap( EDMClass ):
             for j in range( 1, N_dim ) :
                 A[ :, j ] = W[ row, : ] * embedding[ libRows, j-1 ]
 
-            # Restrict A, wB_ to valid slots (drop inf padding & nan targets)
+            # Restrict A, wB_ to valid slots (drop nan padding & nan targets)
             A   = A [ valid_i, : ]
             wB_ = wB[ row, valid_i ]
 
@@ -322,8 +322,10 @@ class SMap( EDMClass ):
 
            Same neighbor rules as FindNeighbors() : exclusionRadius, self
            match on libOverlap, validLib, keep the knn nearest.
-           Note : singular values are sqrt( eig( A^T A ) ); values below
-           ~1e-8 of the largest are not accurate (condition number squared).
+           
+           Rows where cond(G) >= 1 / sqrt(eps) automatically fall back to
+           lstsq on A_p = W_p Z to avoid cond(A)^2 precision loss at large
+           theta.
         '''
         if self.verbose:
             print( f'{self.name}: ProjectDense()' )
@@ -413,7 +415,7 @@ class SMap( EDMClass ):
         # Empty matrices for storing neighbors if storeNeighbors == True
         if self.storeNeighbors :
             self.knn_neighbors = full( ( N_pred, knn ), self.lib_i[0], dtype = int )
-            self.knn_distances = full( ( N_pred, knn ), inf, dtype = float )
+            self.knn_distances = full( ( N_pred, knn ), nan, dtype = float )
 
         # -------------------------------------------------------------------------
         # Solve normal equations (A^T A) C = A^T B for a chunk of prediction points
@@ -424,13 +426,13 @@ class SMap( EDMClass ):
             predChunk = slice( s0, s0 + chunkSize )
             D  = cdist( embedding[ self.pred_i ][ predChunk ], embedding[ self.lib_i ] )
 
-            # Apply temporal exclusion radius: set D to inf where |pred - lib| <= exclusionRadius
+            # Apply temporal exclusion radius: set D to nan where |pred - lib| <= exclusionRadius
             if self.exclusionRadius > 0 :
-                D[ abs( self.pred_i[ predChunk , None ] - self.lib_i[ None, : ] ) <= self.exclusionRadius ] = inf
+                D[ abs( self.pred_i[ predChunk , None ] - self.lib_i[ None, : ] ) <= self.exclusionRadius ] = nan
             
             # Exclude self-match if libOverlap == True
             elif self.libOverlap :
-                D[ self.pred_i[ predChunk , None ] == self.lib_i[ None, : ] ] = inf
+                D[ self.pred_i[ predChunk , None ] == self.lib_i[ None, : ] ] = nan
 
             Dfin = isfinite( D )
 
@@ -447,11 +449,11 @@ class SMap( EDMClass ):
                 self.knn_distances[ predChunk , : ] = d_sort
                 self.knn_neighbors[ predChunk , : ] = idx_row
 
-            # Apply knn selection: set D to inf for neighbors beyond knn
+            # Apply knn selection: set D to nan for neighbors beyond knn
             if ( Dfin.sum( axis = 1 ) > knn ).any() :
                 # keep the knn nearest (ties at the knn-th distance are kept)
                 kth = partition( D, knn - 1, axis = 1 )[ :, knn-1 : knn ]
-                D[ D > kth ] = inf
+                D[ D > kth ] = nan
                 Dfin = isfinite( D )
 
             dMean       = D.sum( axis = 1, where = Dfin ) / maximum( Dfin.sum( axis = 1 ), 1 )
@@ -480,7 +482,20 @@ class SMap( EDMClass ):
                 h = w2 @ Zy
 
                 # Solve G[p]c[p] = h[p] for all prediction rows p in the chunk at once
-                C, SV = self._SolveBatchedEigh( G, h, validCount )
+                C, SV, ill_cond = self._SolveBatchedEigh( G, h, validCount )
+
+                # Fallback: re-solve ill-conditioned rows directly via lstsq 
+                # to avoid cond(A)^2 precision loss at large theta
+                if ill_cond.any() :
+                    bad = where( ill_cond )[0]
+                    for p in bad :
+                        vp = validPairs[ p ]
+                        Ap = W[ p, vp ][ :, None ] * Z[ vp ]
+                        Bp = W[ p, vp ] * yclean[ vp ]
+                        Cp, _, _, svp = lstsq( Ap, Bp, rcond = None )
+                        C[ p ] = Cp
+                        SV[ p, :len( svp ) ] = svp
+                        SV[ p, len( svp ): ] = 0.
 
                 # Evaluate the local linear model for every prediction point in the chunk to get predictions p
                 p = C[:,0] + einsum( 'pk,pk->p', C[:,1:], embedding[ self.pred_i ][ predChunk ] )
@@ -520,27 +535,33 @@ class SMap( EDMClass ):
     @staticmethod
     def _SolveBatchedEigh( G, h, validCount ) :
     #-------------------------------------------------------------------
-        '''Batched solve of G c = h (G = A^T A) by eigendecomposition with
-           the lstsq( rcond = None ) cutoff rule applied to squared singular
-           values. Returns C and singular values (descending).'''
-        N_dim   = G.shape[2]
+        '''Batched solve of G c = h (G = A^T A) by eigendecomposition.
+           Flags rows where cond(G) >= 1 / sqrt(eps) so ProjectDense()
+           falls back to lstsq on A_p = W_p Z before cond(A)^2 precision
+           loss occurs.'''
+        N_dim = G.shape[2]
+        eps   = finfo( float ).eps
 
-        # Eigendecomposition of each Gram matrix G: 
-        # eigenvalues contains the squared singular values in ascending order
-        # eigenvectors contains the corresponding eigenvectors
+        # eigenvalues contains the squared singular values of A in ascending order
         eigenvals, eigenvecs = eigh( G )
 
-        # Apply the singular value cutoff rule
-        smaxSq  = maximum( eigenvals[ :, -1: ], 0. )
-        cutSq   = ( ( finfo( float ).eps * maximum( validCount, N_dim ) ) ** 2 )[:,None] \
-                  * smaxSq
-        
-        # Compute c_p = V diag(inv) V^T h
-        inv     = where( eigenvals > cutSq, 1. / where( eigenvals > 0., eigenvals, 1. ), 0. )
-        C       = einsum( 'pjk,pk->pj', eigenvecs, inv * einsum( 'pkj,pk->pj', eigenvecs, h ) )
-        SV      = sqrt( maximum( eigenvals[ :, ::-1 ], 0. ) )
+        smaxSq = maximum( eigenvals[ :, -1: ], 0. )
+        scale  = maximum( validCount, N_dim )[:, None]
 
-        return C, SV
+        # Fall back when cond(G) >= 1 / sqrt(eps)
+        condCut  = sqrt( eps ) * smaxSq
+        ill_cond = ( validCount > 0 ) & (
+            ( eigenvals[ :, 0 ] <= condCut[ :, 0 ] ) | ( smaxSq[ :, 0 ] <= finfo( float ).tiny )
+        )
+
+        cutSq = ( ( eps * scale ) ** 2 ) * smaxSq
+        valid = ( eigenvals > cutSq ) & ( ~ill_cond[ :, None ] )
+        inv   = where( valid, 1. / where( eigenvals > 0., eigenvals, 1. ), 0. )
+
+        C  = einsum( 'pjk,pk->pj', eigenvecs, inv * einsum( 'pkj,pk->pj', eigenvecs, h ) )
+        SV = sqrt( maximum( eigenvals[ :, ::-1 ], 0. ) )
+
+        return C, SV, ill_cond
 
     #-------------------------------------------------------------------
     def Solver( self, A, wB ) :
