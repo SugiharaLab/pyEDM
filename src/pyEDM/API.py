@@ -212,7 +212,8 @@ def SMap( dataFrame       = None,
                    generateSteps   = generateSteps,
                    generateConcat  = generateConcat,
                    ignoreNan       = ignoreNan,
-                   verbose         = verbose )
+                   verbose         = verbose,
+                   )
 
     if generateSteps :
         S.Generate()
@@ -226,6 +227,15 @@ def SMap( dataFrame       = None,
     if returnObject :
         return S
     else :
+        
+        ##################################################################
+        if S.thetaIsSeq :
+            # theta sequence : each entry is { theta : DataFrame }
+            return { 'predictions'    : S.ProjectionByTheta,
+                     'coefficients'   : S.CoefficientsByTheta,
+                     'singularValues' : S.SingularValuesByTheta }
+        ##################################################################
+
         SMapDict = { 'predictions'    : S.Projection,
                      'coefficients'   : S.Coefficients,
                      'singularValues' : S.SingularValues }

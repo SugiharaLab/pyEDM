@@ -7,12 +7,26 @@ from pandas import DataFrame, Series, concat
 
 from numpy.linalg import lstsq # from scipy.linalg import lstsq
 
+##########################################################################
+# Dense / batched S-Map : additional imports
+from numpy        import array, einsum, empty, finfo, hstack, inf, maximum, ones
+from numpy        import partition, sqrt, take_along_axis, triu_indices 
+from numpy.linalg import eigh
+from scipy.spatial.distance import cdist
+##########################################################################
+
 # local modules
 from .EDM import EDM as EDMClass
 
 #-----------------------------------------------------------
 class SMap( EDMClass ):
     '''SMap class : child of EDM'''
+
+    ######################################################################
+    dense           = True       # False : always use the knn / KDTree path
+    denseChunkElems = 2_000_000 # (rows x lib) elements per chunk : caps memory
+    storeNeighbors  = False
+    ######################################################################
 
     def __init__( self,
                   dataFrame       = None,
@@ -52,6 +66,21 @@ class SMap( EDMClass ):
         self.knn             = knn
         self.tau             = tau
         self.theta           = theta
+
+        ##################################################################
+        # theta may be a scalar or a sequence : all thetas share one
+        # embedding / distance / neighbor computation.
+        self.thetaIsSeq = hasattr( theta, '__len__' ) and \
+                          not isinstance( theta, str )
+        self.thetaList  = [ float( t ) for t in theta ] \
+                          if self.thetaIsSeq else None
+        # { theta : DataFrame } for sequences. Single-valued members
+        # (Projection, Coefficients, SingularValues) hold the first theta.
+        self.ProjectionByTheta     = {}
+        self.CoefficientsByTheta   = {}
+        self.SingularValuesByTheta = {}
+        ##################################################################
+
         self.exclusionRadius = exclusionRadius
         self.solver          = solver
         self.embedded        = embedded
@@ -93,7 +122,24 @@ class SMap( EDMClass ):
     #-------------------------------------------------------------------
         self.EmbedData()
         self.RemoveNan()
+
+        ##################################################################
+        # Dense path : default knn (all library) with the default lstsq
+        # solver. Skips KDTree & per-row loop; handles theta sequences.
+        if self.DenseEligible() :
+            self.ProjectDense()
+            return
+        ##################################################################
+
         self.FindNeighbors()
+
+        ##################################################################
+        # theta sequence on the knn path : neighbors found once
+        if self.thetaIsSeq :
+            self.ProjectThetaSeq()
+            return
+        ##################################################################
+
         self.Project()
         self.FormatProjection()
 
@@ -169,6 +215,7 @@ class SMap( EDMClass ):
 
         # Process each prediction row
         for row in range( N_pred ) :
+
             # Empty row : no finite-distance neighbors survived exclusion /
             # validLib. Leave projection, coefficients, variance at their
             # nan defaults rather than fabricating from excluded neighbors.
@@ -227,6 +274,273 @@ class SMap( EDMClass ):
             Wv       = W[ row, valid_i ]
             deltaSqr = power( B[ row, valid_i ] - projection_, 2 )
             self.variance[ row ] = sum( Wv * deltaSqr ) / sum( Wv )
+    
+     #-------------------------------------------------------------------
+    def ProjectThetaSeq( self ) :
+    #-------------------------------------------------------------------
+        '''knn path with a theta sequence : FindNeighbors() has run once,
+           Project() is repeated for each theta.'''
+        thetaSeq = self.theta
+        P, C, S  = {}, {}, {}
+        for th in self.thetaList :
+            self.theta = th
+            self.Project()
+            self.FormatProjection()
+            P[th], C[th], S[th] = \
+                self.Projection, self.Coefficients, self.SingularValues
+        self.theta = thetaSeq
+        self._StoreByTheta( P, C, S )
+
+    #-------------------------------------------------------------------
+    def _StoreByTheta( self, P, C, S ) :
+    #-------------------------------------------------------------------
+        self.ProjectionByTheta     = P
+        self.CoefficientsByTheta   = C
+        self.SingularValuesByTheta = S
+        first = self.thetaList[0]
+        self.Projection, self.Coefficients, self.SingularValues = \
+            P[first], C[first], S[first]
+
+    #-------------------------------------------------------------------
+    def DenseEligible( self ) :
+    #-------------------------------------------------------------------
+        '''Dense path applies whenever dense=True and using the default lstsq solver.'''
+        return bool( self.dense and self.solver is lstsq )
+
+    #-------------------------------------------------------------------
+    def ProjectDense( self ) :
+    #-------------------------------------------------------------------
+        '''S-Map without KDTree and without a per-row loop.
+
+           For each chunk of prediction rows : distances to all library
+           rows (cdist), exclusion / knn masks, then for EVERY theta the
+           weighted normal equations ( A^T W^2 A ) C = A^T W^2 b for all
+           rows with one matrix multiply, solved by a batched symmetric
+           eigendecomposition. Chunk-outer / theta-inner : distances are
+           computed once per chunk and never stored for all rows, so peak
+           memory is ~denseChunkElems regardless of library size.
+
+           Same neighbor rules as FindNeighbors() : exclusionRadius, self
+           match on libOverlap, validLib, keep the knn nearest.
+           Note : singular values are sqrt( eig( A^T A ) ); values below
+           ~1e-8 of the largest are not accurate (condition number squared).
+        '''
+        if self.verbose:
+            print( f'{self.name}: ProjectDense()' )
+
+        #------------------------------------------------------------
+        # Filter library by validLib - same rules as FindNeighbors()
+        #------------------------------------------------------------
+        if len( self.validLib ) :
+            # Convert self.validLib boolean vector to data indices
+            data_i     = array( range( self.Data.shape[0] ), dtype = int )
+            validLib_i = data_i[ self.validLib ]
+
+            # Filter lib_i to only include valid library points
+            lib_i_valid = array( [ i for i in self.lib_i if i in validLib_i ],
+                                dtype = int )
+
+            if len( lib_i_valid ) == 0 :
+                raise ValueError(
+                    f'{self.name}: FindNeighbors() : '
+                    'No valid library points found. '
+                    'All library points excluded by validLib.' )
+            
+            if len( lib_i_valid ) < self.knn :
+                # Invalid embedding/library specification.
+                # The valid library (after validLib / nan removal) has fewer than
+                # knn points: knn nearest neighbors do not exist for any prediction.
+                raise ValueError(
+                    f'{self.name}: FindNeighbors() : valid library size '
+                    f'{len(lib_i_valid)} is less than knn={self.knn}. '
+                    'Reduce knn to at most the valid library size, or widen '
+                    'validLib / check the library for nan.' )
+
+            # Replace lib_ with lib_i_valid
+            self.lib_i = lib_i_valid
+
+        # Dimensions
+        N_lib    = len( self.lib_i )
+        N_pred   = len( self.pred_i )
+        N_dim    = self.E + 1
+        knn      = min( self.knn, N_lib )  # knn = minimum of self.knn and N_lib
+        thetas   = self.thetaList if self.thetaIsSeq else [ float(self.theta) ]
+        N_theta  = len( thetas )
+
+        #------------------------------------------------------------------------------------
+        # Precompute library-only products for normal equations (A^T A) C = A^T B,
+        # equivalently (Z^T W^2 Z) C = Z^T W^2 y or G C = H, once for all rows & thetas.
+        # 
+        # y  (N_lib,)                   : unweighted target vector
+        # Z  (N_lib, N_dim)             : unweighted augmented design matrix
+        # ZZ (N_lib, N_dim*(N_dim+1)/2) : pairwise products between library vectors z_l z_l^T
+        # Zy (N_lib, N_dim)             : library vectors z_l scaled by the target values y_l
+        #------------------------------------------------------------------------------------
+
+        yl = self.targetVec[ self.lib_i + self.Tp, 0 ]   # yl = library set target(t+Tp) values
+
+        if self.targetVecNan :
+            yfin   = isfinite( yl )
+            yclean = where( yfin, yl, 0. )               # yl, with non-finite replaced by 0
+        else :
+            yfin   = ones( N_lib, dtype = bool )
+            yclean = yl   # preserves NaN in Zy if targetVec has NaN and ignoreNan=False
+
+        embedding = self.Embedding.to_numpy()
+
+        # Add finite data check to match FindNeighbors() behavior
+        if not self.ignoreNan :
+            if not ( isfinite( embedding[ self.lib_i ] ).all() and
+                    isfinite( embedding[ self.pred_i ] ).all() ) :
+                raise ValueError(
+                    f'{self.name}: ProjectDense() : '
+                    'data must be finite, check for nan or inf values.' )
+
+        Z  = hstack( [ ones( ( N_lib, 1 ) ), embedding[ self.lib_i ] ] )
+        iu = triu_indices( N_dim )  # z_l z_l^T is symmetric; we only need to store upper triangular entries
+        ZZ = ( Z[:,:,None] * Z[:,None,:] )[ :, iu[0], iu[1] ]
+        Zy = Z * yclean[ :, None ]
+
+        # Empty vectors for projections, variances, coefficients, and singular values
+        projection     = full( ( N_theta, N_pred ),        nan, dtype = float )
+        variance       = full( ( N_theta, N_pred ),        nan, dtype = float )
+        coefficients   = full( ( N_theta, N_pred, N_dim ), nan, dtype = float )
+        singularValues = full( ( N_theta, N_pred, N_dim ), nan, dtype = float )
+
+        # Step size for processing chunks of predictions
+        chunkSize = max( 1, int( self.denseChunkElems // max( N_lib , 1 ) ) )
+
+        # Empty matrices for storing neighbors if storeNeighbors == True
+        if self.storeNeighbors :
+            self.knn_neighbors = full( ( N_pred, knn ), self.lib_i[0], dtype = int )
+            self.knn_distances = full( ( N_pred, knn ), inf, dtype = float )
+
+        # -------------------------------------------------------------------------
+        # Solve normal equations (A^T A) C = A^T B for a chunk of prediction points
+        # -------------------------------------------------------------------------
+        for s0 in range( 0, N_pred, chunkSize ) :
+
+            # Compute the distance matrix D (chunkSize, N_lib) for a chunk of prediction points using cdist
+            predChunk = slice( s0, s0 + chunkSize )
+            D  = cdist( embedding[ self.pred_i ][ predChunk ], embedding[ self.lib_i ] )
+
+            # Apply temporal exclusion radius: set D to inf where |pred - lib| <= exclusionRadius
+            if self.exclusionRadius > 0 :
+                D[ abs( self.pred_i[ predChunk , None ] - self.lib_i[ None, : ] ) <= self.exclusionRadius ] = inf
+            
+            # Exclude self-match if libOverlap == True
+            elif self.libOverlap :
+                D[ self.pred_i[ predChunk , None ] == self.lib_i[ None, : ] ] = inf
+
+            Dfin = isfinite( D )
+
+            # Store neighbors if specified
+            if self.storeNeighbors :
+                order   = D.argsort( axis = 1, kind = 'stable' )[ :, :knn ]
+                d_sort  = take_along_axis( D, order, axis = 1 )
+                idx_row = self.lib_i[ order ]
+
+                has_valid = isfinite( d_sort[ :, :1 ] )
+                fill_idx  = where( has_valid, idx_row[ :, :1 ], self.lib_i[0] )
+                idx_row   = where( isfinite( d_sort ), idx_row, fill_idx )
+
+                self.knn_distances[ predChunk , : ] = d_sort
+                self.knn_neighbors[ predChunk , : ] = idx_row
+
+            # Apply knn selection: set D to inf for neighbors beyond knn
+            if ( Dfin.sum( axis = 1 ) > knn ).any() :
+                # keep the knn nearest (ties at the knn-th distance are kept)
+                kth = partition( D, knn - 1, axis = 1 )[ :, knn-1 : knn ]
+                D[ D > kth ] = inf
+                Dfin = isfinite( D )
+
+            dMean       = D.sum( axis = 1, where = Dfin ) / maximum( Dfin.sum( axis = 1 ), 1 )
+            dMean       = where( dMean > 0, dMean, 1. )
+            validPairs  = Dfin & yfin[ None, : ]    # Valid (pred, lib) pairs: finite distance and finite target
+            validCount  = validPairs.sum( axis = 1) # Number of valid library vectors per prediction point
+            hasValid    = validCount > 0            # Whether each prediction has >= 1 valid library vector
+            nChunk      = D.shape[0]                # Number of predictions in this chunk (<= chunkSize)
+
+            # ---------------------------------------------------------------
+            # Solve normal equations for this prediction chunk for each theta
+            # ---------------------------------------------------------------
+            for t, th in enumerate( thetas ) :
+                if th == 0 :
+                    W = validPairs.astype( float )
+                else :
+                    # Compute S-map weights W = e^ (-theta * d / dMean ) for valid entries
+                    W = where( validPairs, exp( -( th / dMean )[:, None] * D ), 0. )
+                w2 = W * W       # squared S-map weights (square each element of W)
+
+                # Build normal-equation terms G = Z^T W^2 Z and h = Z^T W^2 y for each prediction
+                g = w2 @ ZZ
+                G = empty( ( nChunk, N_dim, N_dim ) )
+                G[ :, iu[0], iu[1] ] = g
+                G[ :, iu[1], iu[0] ] = g
+                h = w2 @ Zy
+
+                # Solve G[p]c[p] = h[p] for all prediction rows p in the chunk at once
+                C, SV = self._SolveBatchedEigh( G, h, validCount )
+
+                # Evaluate the local linear model for every prediction point in the chunk to get predictions p
+                p = C[:,0] + einsum( 'pk,pk->p', C[:,1:], embedding[ self.pred_i ][ predChunk ] )
+
+                # Evaluate the prediction variance v
+                wSum = W.sum( axis = 1 )
+                dSqr = where( validPairs, power( yclean[None,:] - p[:,None], 2 ), 0. )
+                v = ( W * dSqr ).sum( axis = 1 ) / where( wSum > 0, wSum, 1. )
+
+                # Mask invalid projections
+                p[ ~hasValid ]  = nan
+                v[ ~hasValid ]  = nan
+                C[ ~hasValid ]  = nan
+                SV[ ~hasValid ] = nan
+
+                projection[ t, predChunk ] = p
+                variance[ t, predChunk ] = v
+                coefficients[ t, predChunk ] = C
+                singularValues[ t, predChunk ] = SV
+
+        P, Cd, Sd = {}, {}, {}
+        for t, th in enumerate( thetas ) :
+            self.projection     = projection[t]
+            self.variance       = variance[t]
+            self.coefficients   = coefficients[t]
+            self.singularValues = singularValues[t]
+            self.FormatProjection()
+            P[th], Cd[th], Sd[th] = \
+                self.Projection, self.Coefficients, self.SingularValues
+
+        if self.thetaIsSeq :
+            self._StoreByTheta( P, Cd, Sd )
+            self.projection, self.variance = projection[0], variance[0]
+            self.coefficients, self.singularValues = coefficients[0], singularValues[0]
+
+    #-------------------------------------------------------------------
+    @staticmethod
+    def _SolveBatchedEigh( G, h, validCount ) :
+    #-------------------------------------------------------------------
+        '''Batched solve of G c = h (G = A^T A) by eigendecomposition with
+           the lstsq( rcond = None ) cutoff rule applied to squared singular
+           values. Returns C and singular values (descending).'''
+        N_dim   = G.shape[2]
+
+        # Eigendecomposition of each Gram matrix G: 
+        # eigenvalues contains the squared singular values in ascending order
+        # eigenvectors contains the corresponding eigenvectors
+        eigenvals, eigenvecs = eigh( G )
+
+        # Apply the singular value cutoff rule
+        smaxSq  = maximum( eigenvals[ :, -1: ], 0. )
+        cutSq   = ( ( finfo( float ).eps * maximum( validCount, N_dim ) ) ** 2 )[:,None] \
+                  * smaxSq
+        
+        # Compute c_p = V diag(inv) V^T h
+        inv     = where( eigenvals > cutSq, 1. / where( eigenvals > 0., eigenvals, 1. ), 0. )
+        C       = einsum( 'pjk,pk->pj', eigenvecs, inv * einsum( 'pkj,pk->pj', eigenvecs, h ) )
+        SV      = sqrt( maximum( eigenvals[ :, ::-1 ], 0. ) )
+
+        return C, SV
 
     #-------------------------------------------------------------------
     def Solver( self, A, wB ) :
@@ -271,6 +585,12 @@ class SMap( EDMClass ):
         '''
         if self.verbose:
             print( f'{self.name}: Generate()' )
+
+        ##################################################################
+        if self.thetaIsSeq :
+            raise ValueError( f'{self.name} Generate(): theta must be a ' +
+                              'scalar, not a sequence.' )
+        ##################################################################
 
         # Local references for convenience
         N      = self.Data.shape[0]
