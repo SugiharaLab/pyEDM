@@ -1,11 +1,14 @@
-# python modules
+# Python distribution modules
 from warnings import warn
 
-# package modules
-from numpy import array, arange, zeros, minimum
+# Community modules
+from numpy import array, arange, minimum
 from numpy import repeat, inf, isfinite, sqrt, lexsort, where
 from numpy import abs as npabs, sum as npsum
 from scipy.spatial import KDTree
+
+# Local modules
+from .AuxFunc import FilterValidLib, ExclusionMask
 
 #--------------------------------------------------------------------
 # EDM Method
@@ -84,32 +87,22 @@ def FindNeighbors( self ) :
     # Filter library by validLib
     #-----------------------------------------------
     if len( self.validLib ) :
-        # Convert self.validLib boolean vector to data indices
-        data_i     = array( range( self.Data.shape[0] ), dtype = int )
-        validLib_i = data_i[ self.validLib ]
+        # Replace lib_i with the valid library points only
+        self.lib_i = FilterValidLib( self.lib_i, self.validLib,
+                                     self.Data.shape[0], self.knn,
+                                     f'{self.name}: FindNeighbors()' )
 
-        # Filter lib_i to only include valid library points
-        lib_i_valid = array( [ i for i in self.lib_i if i in validLib_i ],
-                             dtype = int )
-
-        if len( lib_i_valid ) == 0 :
-            raise ValueError(
-                f'{self.name}: FindNeighbors() : '
-                'No valid library points found. '
-                'All library points excluded by validLib.' )
-
-        if len( lib_i_valid ) < self.knn :
-            # Invalid embedding/library specification.
-            # The valid library (after validLib / nan removal) has fewer than
-            # knn points: knn nearest neighbors do not exist for any prediction.
-            raise ValueError(
-                f'{self.name}: FindNeighbors() : valid library size '
-                f'{len(lib_i_valid)} is less than knn={self.knn}. '
-                'Reduce knn to at most the valid library size, or widen '
-                'validLib / check the library for nan.' )
-
-        # Replace lib_ with lib_i_valid
-        self.lib_i = lib_i_valid
+    #-----------------------------------------------
+    # knn neighbors can not exist if the library has fewer than knn rows.
+    # lib_i is already reduced by the embedding shift, Tp, validLib and nan
+    # removal, so it is smaller than the lib span the user gave. Without
+    # this the KDTree pads missing neighbors with an out-of-range index.
+    #-----------------------------------------------
+    if self.knn > len( self.lib_i ) :
+        raise ValueError(
+            f'{self.name}: FindNeighbors() : knn={self.knn} exceeds the '
+            f'library size {len( self.lib_i )} after embedding shift, Tp, '
+            'validLib and nan removal. Reduce knn.' )
 
     #-----------------------------------------------
     # Determine k_query : neighbors to request
@@ -182,18 +175,16 @@ def FindNeighbors( self ) :
         self.knn_distances = knn_distances
 
     else :
-        pred_col = array( self.pred_i )[:, None]  # (N_pred, 1)
-
-        # Build boolean mask: True = exclude this neighbor
-        if exclusionRadius_knn :
-            # abs(pred - neighbor) <= exclusionRadius subsumes self-match
-            mask = abs( pred_col - knn_neighbors ) <= self.exclusionRadius
-        elif self.libOverlap :
-            # libOverlap only: exclude the self-match
-            mask = ( pred_col == knn_neighbors )
-        else :
-            # validLib over-query only: no exclusions, trim to knn
-            mask = zeros( knn_neighbors.shape, dtype = bool )
+        # Build boolean mask: True = exclude this neighbor.
+        #   exclusionRadius_knn : abs(pred - neighbor) <= exclusionRadius
+        #                         subsumes the self-match
+        #   libOverlap only     : exclude the self-match
+        #   otherwise           : validLib over-query only, no exclusions,
+        #                         trim to knn
+        # exclusionRadius is 0 (radius unused) unless exclusionRadius_knn.
+        mask = ExclusionMask( self.pred_i, knn_neighbors,
+                              self.exclusionRadius if exclusionRadius_knn
+                              else 0, self.libOverlap )
 
         if tieBreak :
             # Deterministic Simplex selection (see _TieBreakSelect below).

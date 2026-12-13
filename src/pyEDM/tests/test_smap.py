@@ -2,9 +2,14 @@
 test_smap.py — EDM.SMap tests.
 """
 
-from numpy import nan
-import pyEDM as EDM
+# Python distribution modules
+import warnings
 
+# Community modules
+from numpy import nan
+
+# Local modules
+import pyEDM as EDM
 from conftest import SMapArgs, ValidData
 
 
@@ -97,3 +102,27 @@ def test_smap_no_time():
     S1 = round( dfv.get('Predictions')[1:50], 6 )
     S2 = round(  df.get('Predictions')[1:50], 6 )
     assert S1.equals( S2 )
+
+
+def _EffectiveWarnings( **kwargs ):
+    '''Run SMap on block_3sp, return the effective-neighbor warnings.'''
+    data = EDM.sampleData['block_3sp']
+    with warnings.catch_warnings( record = True ) as caught:
+        warnings.simplefilter( 'always' )
+        EDM.SMap( data, columns = 'x_t y_t z_t', target = 'x_t', E = 3,
+                  lib = [ 1, 100 ], pred = [ 101, 190 ], embedded = True,
+                  **kwargs )
+    return [ w for w in caught if 'effective neighbors' in str( w.message ) ]
+
+
+def test_smap_under_determined_warning():
+    '''Large theta leaves fewer than E+1 effective neighbors : one warning
+       per call, whatever verbose is, none at moderate theta, and none if
+       warnUnderDetermined is False.'''
+    found = _EffectiveWarnings( theta = 50. )           # verbose default
+    assert len( found ) == 1
+    assert 'theta=50' in str( found[0].message )
+    assert 'E+1 = 4' in str( found[0].message )
+
+    assert _EffectiveWarnings( theta = 3. ) == []
+    assert _EffectiveWarnings( theta = 50., warnUnderDetermined = False ) == []

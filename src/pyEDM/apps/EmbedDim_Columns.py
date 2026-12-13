@@ -16,6 +16,7 @@ The multiprocessing start method is resolved to a non-fork context
 Returns a pandas DataFrame with columns ['column','target','E','rho'].
 '''
 
+# Python distribution modules
 import os
 import sys
 import time
@@ -23,9 +24,11 @@ import warnings
 import argparse
 import multiprocessing
 
+# Community modules
 import numpy  as np
 import pandas as pd
 
+# Local modules
 from pyEDM import Simplex, ComputeError
 
 
@@ -413,7 +416,8 @@ def ParseCmdLine():
     
     parser.add_argument( '-nw', '--nWorkers', dest = 'nWorkers', type = int,
                          default = None,
-                         help = 'Column-level workers. Default os.cpu_count().' )
+                         help = 'Column-level workers. '
+                                'Default os.cpu_count().' )
     
     parser.add_argument( '-mp', '--mpMethod', dest = 'mpMethod',
                          default = None,
@@ -426,7 +430,8 @@ def ParseCmdLine():
     
     parser.add_argument( '-logPct', '--logPct', dest = 'logPct', type = float,
                          default = 5,
-                         help = 'Percent-of-columns logging cadence. Default 5.')
+                         help = 'Percent-of-columns logging cadence. '
+                                'Default 5.' )
     
     parser.add_argument( '-o', '--outputFile', dest = 'outputFile',
                          default = None, help = 'CSV output file.' )

@@ -1,13 +1,17 @@
 #! /usr/bin/env python3
 
+# Python distribution modules
 from datetime        import datetime
 from argparse        import ArgumentParser
 from multiprocessing import get_context
 from itertools       import repeat
 
-from pandas import DataFrame, read_csv, concat
-from pyEDM  import Simplex, sampleData
+# Community modules
+from pandas import read_csv
 from matplotlib import pyplot as plt
+
+# Local modules
+from pyEDM  import Simplex, sampleData
 
 #----------------------------------------------------------------------------
 # 

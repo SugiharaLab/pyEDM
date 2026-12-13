@@ -1,11 +1,7 @@
 
-# python modules
-
-# package modules
-
-# local modules
+# Local modules
 import pyEDM.API as API
-from .AuxFunc import ComputeError
+from .AuxFunc import ComputeError, SMapUnderDeterminedCounts
 
 #------------------------------------------------------
 # Function to evaluate multiview predictions top combos
@@ -138,8 +134,16 @@ def PredictNLSMapFunc( theta, data, args ) :
                   validLib        = args['validLib'],
                   noTime          = args['noTime'],
                   kdWorkers       = args['kdWorkers'],
-                  ignoreNan       = args['ignoreNan'] )
+                  ignoreNan       = args['ignoreNan'],
+                  returnObject    = True,
+                  warnUnderDetermined = False )
 
-    df = S['predictions']
+    df  = S.Projection
     err = ComputeError( df['Observations'], df['Predictions'] )
-    return err['rho']
+
+    # Predictions with fewer than E+1 effective neighbors : counted here and
+    # reported once by PredictNonlinear(), not warned from each worker.
+    nUnderDetermined, nPredictions = SMapUnderDeterminedCounts(
+                                         S.effectiveNeighbors, S.E + 1 )
+
+    return err['rho'], int( nUnderDetermined ), int( nPredictions )

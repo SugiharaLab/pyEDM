@@ -47,16 +47,16 @@ Reference: George Sugihara et al., Detecting Causality in Complex Ecosystems.
            Science338, 496-500(2012). DOI:10.1126/science.1227079
 """
 
-# Distribution
+# Python distribution modules
 from multiprocessing import cpu_count, shared_memory
 from multiprocessing import get_start_method, get_context
 
-# Community
+# Community modules
 import numpy as np
 from pandas import DataFrame
 from scipy.spatial import KDTree
 
-# Local
+# Local modules
 from .AuxFunc import IsIterable
 
 

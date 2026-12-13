@@ -1,12 +1,12 @@
-# python modules
+# Python distribution modules
 from warnings import warn
 from datetime import datetime
 
-# package modules
+# Community modules
 from pandas import DataFrame
-from numpy  import any, append, array, concatenate, isnan, zeros
+from numpy  import any, array, concatenate, isnan, zeros
 
-# local modules
+# Local modules
 import pyEDM.API
 from .AuxFunc import IsIterable
 
@@ -440,8 +440,9 @@ class EDM:
 
                 # If times are datetime, AddTime() fails
                 # EDM.time is ndarray storing python datetime
-                # In AddTime() datetime, timedelta operations are not compatible
-                # with numpy datetime64, timedelta64 : deltaT fails in conversion
+                # In AddTime() datetime, timedelta operations are not
+                # compatible with numpy datetime64, timedelta64 : deltaT
+                # fails in conversion
                 # If times are datetime: raise exception
                 if not self.noTime :
                     try:

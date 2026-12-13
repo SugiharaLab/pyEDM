@@ -1,13 +1,13 @@
 
-# python modules
+# Python distribution modules
 from multiprocessing import get_context
 
-# package modules
+# Community modules
 from pandas import DataFrame, concat
-from numpy  import array, exp, fmax, divide, mean, nan, roll, sum, zeros
+from numpy  import exp, fmax, divide, mean, nan, roll, sum, zeros
 from numpy.random import default_rng
 
-# local modules
+# Local modules
 from .Simplex import Simplex as SimplexClass
 from .AuxFunc import ComputeError, IsIterable
 
@@ -334,7 +334,7 @@ class CCM:
             maxLibSize = self.libSizes[-1]
             maxAllowed = self.Data.shape[0] - embedShift + (self.Tp + 1)
             if maxLibSize > maxAllowed :
-                msg = f'{self.name} Validate(): Maximum libSize {maxLibSize}'  +\
-                    f' too large for Tp {self.Tp}, E {self.E}, tau {self.tau}' +\
-                    f' Maximum is {maxAllowed}'
+                msg = f'{self.name} Validate(): Maximum libSize ' +\
+                    f'{maxLibSize} too large for Tp {self.Tp}, E {self.E}, ' +\
+                    f'tau {self.tau} Maximum is {maxAllowed}'
                 raise RuntimeError( msg )

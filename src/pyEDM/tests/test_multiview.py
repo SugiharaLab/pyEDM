@@ -2,8 +2,8 @@
 test_multiview.py — EDM.Multiview tests.
 """
 
+# Local modules
 import pyEDM as EDM
-
 from conftest import MultiviewArgs, ValidData, GetMP_ContextName
 
 

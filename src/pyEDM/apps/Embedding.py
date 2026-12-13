@@ -1,9 +1,13 @@
 #! /usr/bin/env python3
 
+# Python distribution modules
 import argparse
 
-from pyEDM  import Embed
+# Community modules
 from pandas import concat, read_csv
+
+# Local modules
+from pyEDM  import Embed
 
 #----------------------------------------------------------------------------
 #----------------------------------------------------------------------------
@@ -63,7 +67,8 @@ def Embedding( data,
     # Rename *(t-0) to original column names
     cols_tminus0 = [ c for c in df.columns if '(t-0)' in c ]
     cols_orig    = [ c.replace( '(t-0)', '', 1 ) for c in cols_tminus0 ]
-    df.rename( columns = dict( zip( cols_tminus0, cols_orig ) ), inplace = True )
+    df.rename( columns = dict( zip( cols_tminus0, cols_orig ) ),
+               inplace = True )
 
     # Rename first column to original time column name
     df.rename( columns = { df.columns[0] : timeName }, inplace = True )

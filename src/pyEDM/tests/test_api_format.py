@@ -6,6 +6,7 @@ These tests verify that the API accepts the documented input variants
 They do not validate numeric output.
 """
 
+# Local modules
 import pyEDM as EDM
 from conftest import SimplexArgs
 

@@ -11,10 +11,14 @@ Contents:
   - *Args dicts          default keyword arguments for each EDM API function
 """
 
+# Python distribution modules
 import os
 from multiprocessing import get_context, get_start_method
 
+# Community modules
 from pandas import read_csv
+
+# Local modules
 import pyEDM as EDM
 
 # ---------------------------------------------------------------------------

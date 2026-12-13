@@ -17,12 +17,13 @@ Regression coverage for issue #74 : deficient / fully-excluded rows must be
 inf-padded, never back-filled with excluded or self neighbors.
 """
 
+# Community modules
 from numpy  import asarray, isfinite, isnan, diff, array_equal, sin, cos, arange, nan
 from pandas import DataFrame
 import pytest
 
+# Local modules
 import pyEDM as EDM
-
 from conftest import SimplexArgs, SMapArgs
 
 

@@ -2,8 +2,8 @@
 test_predict_exclusion_radius.py — EDM.PredictExclusionRadius tests.
 """
 
+# Local modules
 import pyEDM as EDM
-
 from conftest import PredictExclusionRadiusArgs, ValidData, GetMP_ContextName
 
 

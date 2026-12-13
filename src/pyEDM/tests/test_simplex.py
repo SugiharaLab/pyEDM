@@ -2,13 +2,16 @@
 test_simplex.py — EDM.Simplex tests.
 """
 
+# Python distribution modules
 from datetime import datetime
 
+# Community modules
 from numpy  import array, array_equal
 from pandas import DataFrame
 from numpy  import nan
-import pyEDM as EDM
 
+# Local modules
+import pyEDM as EDM
 from conftest import SimplexArgs, ValidData
 
 

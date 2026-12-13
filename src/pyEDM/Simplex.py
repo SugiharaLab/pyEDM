@@ -1,13 +1,11 @@
 
-# python modules
-
-# package modules
-from numpy  import array, divide, exp, fmax, full, integer, nan
-from numpy  import linspace, power, subtract, sum, zeros
+# Community modules
+from numpy  import divide, exp, fmax, full, integer, nan
+from numpy  import linspace, power, subtract, sum
 from numpy  import isfinite, where, inf
 from pandas import DataFrame, Series, concat
 
-# local modules
+# Local modules
 from .EDM import EDM as EDMClass
 
 #-----------------------------------------------------------

@@ -1,21 +1,24 @@
 '''Interface to Empirical Dynamic Modeling (EDM) pyEDM'''
 
-# python modules
+# Python distribution modules
 from multiprocessing import get_context
 from itertools       import repeat
+from inspect         import signature
+from warnings        import warn
 
-# package modules
+# Community modules
 from pandas import DataFrame, concat, read_csv
 from matplotlib.pyplot import show, axhline
 
-# local modules
+# Local modules
 from .AuxFunc   import IsIterable, PlotObsPred, PlotCoeff, ComputeError
+from .AuxFunc   import SMapUnderDeterminedCounts, SMapUnderDeterminedMessage
 from .Simplex   import Simplex   as SimplexClass
 from .SMap      import SMap      as SMapClass
+from .SMapBatch import SMapBatch as SMapBatchClass
 from .CCM       import CCM       as CCMClass
 from .CCM_24    import CCM       as CCM_24_Class
 from .Multiview import Multiview as MultiviewClass
-
 import pyEDM.PoolFunc as PoolFunc
 
 #------------------------------------------------------------------------
@@ -171,8 +174,13 @@ def SMap( dataFrame       = None,
           ignoreNan       = True,
           showPlot        = False,
           verbose         = False,
-          returnObject    = False ):
-    '''S-Map prediction of dataFrame target from columns.'''
+          returnObject    = False,
+          warnUnderDetermined = True ):
+    '''S-Map prediction of dataFrame target from columns.
+
+       warnUnderDetermined : warn once if some predictions have fewer than
+       E+1 effective neighbors, where the local linear fit is
+       under-determined. Large theta does this. Not tied to verbose.'''
 
     # Validate solver if one was provided
     if solver is not None :
@@ -212,7 +220,8 @@ def SMap( dataFrame       = None,
                    generateSteps   = generateSteps,
                    generateConcat  = generateConcat,
                    ignoreNan       = ignoreNan,
-                   verbose         = verbose )
+                   verbose         = verbose,
+                   warnUnderDetermined = warnUnderDetermined )
 
     if generateSteps :
         S.Generate()
@@ -234,7 +243,77 @@ def SMap( dataFrame       = None,
 #------------------------------------------------------------------------
 #
 #------------------------------------------------------------------------
-def CCM( dataFrame        = None,
+def SMapBatch( dataFrame       = None,
+               columns         = "",
+               target          = "",
+               lib             = "",
+               pred            = "",
+               E               = 0,
+               Tp              = 1,
+               knn             = 0,
+               tau             = -1,
+               theta           = None,
+               exclusionRadius = 0,
+               embedded        = False,
+               validLib        = [],
+               noTime          = False,
+               ignoreNan       = True,
+               verbose         = False,
+               returnObject    = False,
+               warnUnderDetermined = True ):
+    '''Batched S-Map prediction of dataFrame target from columns.
+
+       Solves the local linear models of all prediction rows together
+       through the weighted normal equations, see SMapBatch.py. Same
+       prediction as SMap() with the default solver.
+
+       theta is a number or a sequence of numbers. A sequence shares the
+       embedding and distances across thetas, which is much faster than a
+       separate call for each theta.
+
+       warnUnderDetermined : warn once per call if some predictions have
+       fewer than E+1 effective neighbors, where the local linear fit is
+       under-determined. Large theta does this. Not tied to verbose.
+
+       Returns { 'predictions' : { theta : DataFrame },
+                 'coefficients' : { theta : DataFrame },
+                 'singularValues' : { theta : DataFrame } } with each
+       DataFrame the one SMap() returns. If returnObject the SMapBatch
+       object is returned and DataFrames are built only when its
+       ProjectionByTheta, CoefficientsByTheta or SingularValuesByTheta
+       are read.'''
+
+    S = SMapBatchClass( dataFrame       = dataFrame,
+                        columns         = columns,
+                        target          = target,
+                        lib             = lib,
+                        pred            = pred,
+                        E               = E,
+                        Tp              = Tp,
+                        knn             = knn,
+                        tau             = tau,
+                        theta           = theta,
+                        exclusionRadius = exclusionRadius,
+                        embedded        = embedded,
+                        validLib        = validLib,
+                        noTime          = noTime,
+                        ignoreNan       = ignoreNan,
+                        verbose         = verbose,
+                        warnUnderDetermined = warnUnderDetermined )
+
+    S.Run()
+
+    if returnObject :
+        return S
+    else :
+        return { 'predictions'    : S.ProjectionByTheta,
+                 'coefficients'   : S.CoefficientsByTheta,
+                 'singularValues' : S.SingularValuesByTheta }
+
+#------------------------------------------------------------------------
+#
+#------------------------------------------------------------------------
+def CCM(dataFrame        = None,
          columns          = "",
          target           = "",
          libSizes         = "",
@@ -657,14 +736,47 @@ def PredictNonlinear( dataFrame       = None,
                       mpMethod        = None,
                       chunksize       = 1,
                       kdWorkers       = -1,
-                      showPlot        = True ):
-    '''Estimate S-map localisation over theta.'''
+                      showPlot        = True,
+                      batch           = False ):
+    '''Estimate S-map localisation over theta.
+
+       batch : if True all thetas are solved in one SMapBatch() call that
+       shares the embedding and distances across thetas, instead of one
+       SMap() per theta in a process Pool. Prediction skill matches the
+       Pool path. solver must be None : SMapBatch has its own solver.
+       numProcess, mpMethod, chunksize and kdWorkers do not apply and are
+       ignored with a warning if set.
+
+       A theta scan reaches large theta by design, where fewer than E+1
+       neighbors carry the fit. SMap and SMapBatch warn about that when
+       called alone. Here neither path warns per theta : the predictions
+       with fewer than E+1 effective neighbors are counted for each theta
+       and reported in one warning, only if verbose is True.'''
+
+    if batch :
+        # SMapBatch solves normal equations : it has no solver argument.
+        # Raise rather than silently use a different solver than asked.
+        if solver is not None :
+            raise ValueError( 'PredictNonlinear(): batch = True uses the '
+                              'SMapBatch solver, solver must be None.' )
+
+        # Pool arguments mean nothing without a Pool. Warn if the user set
+        # any : defaults are read from the signature, not repeated here.
+        parameters = signature( PredictNonlinear ).parameters
+        given      = { 'numProcess' : numProcess, 'mpMethod'  : mpMethod,
+                       'chunksize'  : chunksize,  'kdWorkers' : kdWorkers }
+        ignored    = [ name for name, value in given.items()
+                       if value != parameters[ name ].default ]
+        if ignored :
+            warn( f'PredictNonlinear(): batch = True ignores {ignored}.' )
 
     if theta is None :
         theta = [ 0.01, 0.1, 0.3, 0.5, 0.75, 1,
                   1.5, 2, 3, 4, 5, 6, 7, 8, 9 ]
+    elif isinstance( theta, str ) :
+        theta = [ float( t ) for t in theta.split() ]
     elif not IsIterable( theta ) :
-        theta = [float(t) for t in theta.split()]
+        theta = [ float( theta ) ]   # a single number
 
     # Setup Pool
     args = { 'columns'         : columns,
@@ -683,24 +795,47 @@ def PredictNonlinear( dataFrame       = None,
              'kdWorkers'       : kdWorkers,
              'ignoreNan'       : ignoreNan }
 
-    # Create iterable for Pool.starmap, use repeated copies of data, args
-    poolArgs = zip( theta, repeat( dataFrame ), repeat( args ) )
+    # E+1 coefficients in each local linear model. With embedded data E is
+    # the number of columns, as SMap sets it.
+    if embedded :
+        if IsIterable( columns ) :
+            nDim = len( columns ) + 1
+        else :
+            nDim = len( columns.split() ) + 1
+    else :
+        nDim = E + 1
 
-    # Multiargument starmap : EmbedDimSimplexFunc in PoolFunc
-    mpContext = get_context( mpMethod )
-    with mpContext.Pool( processes = numProcess ) as pool :
-        rhoList = pool.starmap( PoolFunc.PredictNLSMapFunc, poolArgs,
-                                chunksize = chunksize )
+    if batch :
+        rhoList, nUnderDeterminedList, nPredictionsList = \
+            _PredictNonlinearBatch( dataFrame, theta, args )
+    else :
+        # Create iterable for Pool.starmap, use repeated copies of data, args
+        poolArgs = zip( theta, repeat( dataFrame ), repeat( args ) )
+
+        # Multiargument starmap : EmbedDimSimplexFunc in PoolFunc
+        mpContext = get_context( mpMethod )
+        with mpContext.Pool( processes = numProcess ) as pool :
+            results = pool.starmap( PoolFunc.PredictNLSMapFunc, poolArgs,
+                                    chunksize = chunksize )
+
+        # each result : ( rho, nUnderDetermined, nPredictions )
+        rhoList              = [ result[0] for result in results ]
+        nUnderDeterminedList = [ result[1] for result in results ]
+        nPredictionsList     = [ result[2] for result in results ]
+
+    # Predictions with fewer than E+1 effective neighbors, per theta. Not
+    # warned for each theta : reported once, and only if verbose.
+    if verbose :
+        message = SMapUnderDeterminedMessage( 'PredictNonlinear()', nDim,
+                                              theta, nUnderDeterminedList,
+                                              nPredictionsList )
+        if message :
+            warn( message )
 
     df = DataFrame( {'theta':theta, 'rho':rhoList} )
 
     if showPlot :
-        if embedded :
-            if IsIterable( columns ) :
-                E = len( columns )
-            else :
-                E = len( columns.split() )
-        title = "E=" + str( E )
+        title = "E=" + str( nDim - 1 )
 
         ax = df.plot( 'theta', 'rho', title = title,
                       label = f"{columns} : {target}", linewidth = 3 )
@@ -710,3 +845,45 @@ def PredictNonlinear( dataFrame       = None,
         show()
 
     return df
+
+#------------------------------------------------------------------------
+#
+#------------------------------------------------------------------------
+def _PredictNonlinearBatch( dataFrame, theta, args ) :
+    '''Prediction skill rho for each theta from one SMapBatch call.
+
+       Reads the raw prediction arrays of the SMapBatch object, so no
+       prediction or coefficient DataFrames are built. Returns
+       ( rhoList, nUnderDeterminedList, nPredictionsList ) with one entry
+       for every element of theta in order, as the Pool path does :
+       SMapBatch needs unique thetas so repeats are solved once and looked
+       up. The two counts are predictions with fewer than E+1 effective
+       neighbors, and predictions made, for the caller to report.
+       SMapBatch itself is told not to warn.'''
+
+    # Pool-only arguments are dropped : SMapBatch has no solver or KDTree
+    batchArgs = { name : value for name, value in args.items()
+                  if name not in ( 'solver', 'kdWorkers' ) }
+
+    uniqueTheta = list( dict.fromkeys( float( t ) for t in theta ) )
+
+    S = SMapBatchClass( dataFrame = dataFrame, theta = uniqueTheta,
+                        warnUnderDetermined = False, **batchArgs )
+    S.Run()
+
+    nUnderDetermined, nPredictions = SMapUnderDeterminedCounts(
+                                         S.effectiveNeighborsTheta, S.E + 1 )
+
+    resultByTheta = {}
+    for thetaIndex, thetaValue in enumerate( S.thetaList ) :
+        error = ComputeError( S.observations,
+                              S.projectionTheta[ thetaIndex ] )
+        resultByTheta[ thetaValue ] = ( error[ 'rho' ],
+                                        int( nUnderDetermined[ thetaIndex ] ),
+                                        int( nPredictions[ thetaIndex ] ) )
+
+    results = [ resultByTheta[ float( t ) ] for t in theta ]
+
+    return ( [ result[0] for result in results ],
+             [ result[1] for result in results ],
+             [ result[2] for result in results ] )

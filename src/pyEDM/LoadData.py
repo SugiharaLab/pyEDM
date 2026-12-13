@@ -1,7 +1,9 @@
 '''Loading of example data.'''
 
+# Python distribution modules
 import importlib.resources # Get data file pathnames from EDM package
 
+# Community modules
 from pandas import read_csv
 
 dataFileNames = [ ("TentMap.csv",             "TentMap"),

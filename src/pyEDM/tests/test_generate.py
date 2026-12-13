@@ -6,8 +6,8 @@ beyond the pred range. generateConcat controls whether the generated
 steps are concatenated to the original pred output.
 """
 
+# Local modules
 import pyEDM as EDM
-
 from conftest import SimplexArgs, SMapArgs
 
 

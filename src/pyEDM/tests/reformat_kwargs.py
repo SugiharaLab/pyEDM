@@ -19,6 +19,7 @@ Example output:
                          E       = 3 ) )
 """
 
+# Python distribution modules
 import re
 import sys
 

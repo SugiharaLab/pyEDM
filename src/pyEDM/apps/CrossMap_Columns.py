@@ -1,15 +1,19 @@
 #! /usr/bin/env python3
 
+# Python distribution modules
 from argparse        import ArgumentParser
 from datetime        import datetime
 from multiprocessing import get_context
 from itertools       import repeat
 from pickle          import dump
 
+# Community modules
 from pandas import DataFrame, concat, read_feather, read_csv
-from pyEDM  import ComputeError, Simplex, sampleData
 from numpy  import array
 from matplotlib import pyplot as plt
+
+# Local modules
+from pyEDM  import ComputeError, Simplex, sampleData
 
 #----------------------------------------------------------------------------
 # 
@@ -68,7 +72,8 @@ def CrossMap_Columns( data, target = None, E = 0, Evec = None,
         Evec = array( [E] * len( columns ) )
     else :
         if len( Evec ) != len( columns ) :
-            raise RuntimeError(f'Evec length {len(Evec)} does not match columns')
+            raise RuntimeError( f'Evec length {len(Evec)} does not match '
+                                'columns' )
 
     # Dictionary of static arguments for Pool : SimplexFunc
     argsD = { 'lib' : lib, 'pred' : pred,

@@ -1,15 +1,19 @@
 #! /usr/bin/env python3
 
+# Python distribution modules
 from argparse        import ArgumentParser
 from datetime        import datetime
 from multiprocessing import get_context
 from itertools       import repeat, product, islice
 from warnings        import filterwarnings
 
+# Community modules
 from numpy  import full, nan, fill_diagonal
-from pandas import DataFrame, read_feather, read_csv, concat
-from pyEDM  import Simplex, sampleData, ComputeError
+from pandas import DataFrame, read_feather, read_csv
 from matplotlib import pyplot as plt
+
+# Local modules
+from pyEDM  import Simplex, sampleData, ComputeError
 
 # numpy/lib/_function_base_impl.py:3000:
 # RuntimeWarning: invalid value encountered in divide  c /= stddev[None, :]
@@ -111,7 +115,8 @@ def CrossMap_Matrix( data, E = 0, Tp = 1,
 
         # Use pool.starmap to distribute among cores
         with mpContext.Pool( processes = cores ) as pool :
-            CMList = pool.starmap( SimplexFunc, poolArgs, chunksize = chunksize )
+            CMList = pool.starmap( SimplexFunc, poolArgs,
+                                   chunksize = chunksize )
 
         # Load CMList results into matrix
         for i in range( N ) :

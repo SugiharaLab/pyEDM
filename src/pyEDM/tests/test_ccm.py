@@ -2,9 +2,11 @@
 test_ccm.py — EDM.CCM tests.
 """
 
+# Community modules
 from numpy import nan
-import pyEDM as EDM
 
+# Local modules
+import pyEDM as EDM
 from conftest import CCMArgs, ValidData, GetMP_ContextName
 
 

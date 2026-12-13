@@ -35,7 +35,7 @@ import warnings
 
 # Community modules
 from scipy.spatial  import KDTree
-from pandas         import DataFrame, read_csv, read_feather
+from pandas         import read_csv, read_feather
 from scipy.optimize import curve_fit
 from matplotlib     import pyplot as plt
 import numpy as np

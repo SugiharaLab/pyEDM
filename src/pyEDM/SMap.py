@@ -1,14 +1,16 @@
-# python modules
+# Python distribution modules
+from warnings import warn
 
-# package modules
+# Community modules
 from numpy  import apply_along_axis, insert, isnan, isfinite, exp
-from numpy  import full, integer, linspace, mean, nan, power, sum, where
+from numpy  import full, integer, linspace, nan, power, sum, where
 from pandas import DataFrame, Series, concat
-
 from numpy.linalg import lstsq # from scipy.linalg import lstsq
 
-# local modules
-from .EDM import EDM as EDMClass
+# Local modules
+from .AuxFunc import SMapEffectiveNeighbors, SMapUnderDeterminedCounts
+from .AuxFunc import SMapUnderDeterminedMessage
+from .EDM     import EDM as EDMClass
 
 #-----------------------------------------------------------
 class SMap( EDMClass ):
@@ -34,7 +36,8 @@ class SMap( EDMClass ):
                   generateSteps   = 0,
                   generateConcat  = False,
                   ignoreNan       = True,
-                  verbose         = False ):
+                  verbose         = False,
+                  warnUnderDetermined = True ):
         '''Initialize SMap as child of EDM.
            Set data object to dataFrame.
            Setup : Validate(), CreateIndices(), get targetVec, time'''
@@ -63,11 +66,17 @@ class SMap( EDMClass ):
         self.ignoreNan       = ignoreNan
         self.verbose         = verbose
 
+        # Warn once per Project() if predictions have fewer than E+1
+        # effective neighbors. False for a caller that reports it itself,
+        # e.g. PredictNonlinear() over a theta scan.
+        self.warnUnderDetermined = warnUnderDetermined
+
         # SMap storage
         self.Coefficients   = None # DataFrame SMap API output
         self.SingularValues = None # DataFrame SMap API output
         self.coefficients   = None # ndarray SMap output (N_pred, E+1)
         self.singularValues = None # ndarray SMap output (N_pred, E+1)
+        self.effectiveNeighbors = None # ndarray (N_pred,) see Project()
 
         # Setup
         self.Validate()      # EDM Method: set knn default, E if embedded
@@ -167,6 +176,14 @@ class SMap( EDMClass ):
         # Weighted boundary condition matrix of targets : N_pred x knn
         wB = W * B
 
+        # Effective number of neighbors (sum w)^2 / sum w^2 of each fit,
+        # over the slots that carry it : finite distance, finite target.
+        usable = isfinite( self.knn_distances )
+        if self.targetVecNan :
+            usable = usable & B_valid
+        self.effectiveNeighbors = SMapEffectiveNeighbors(
+                                      where( usable, W, 0. ) )
+
         # Process each prediction row
         for row in range( N_pred ) :
             # Empty row : no finite-distance neighbors survived exclusion /
@@ -201,7 +218,8 @@ class SMap( EDMClass ):
             A   = A [ valid_i, : ]
             wB_ = wB[ row, valid_i ]
 
-            # Linear mapping of theta weighted embedding A onto weighted target B
+            # Linear mapping of theta weighted embedding A onto weighted
+            # target B
             C, SV = self.Solver( A, wB_ )
 
             # Length-safe assignment : an under-determined fit (fewer valid
@@ -227,6 +245,18 @@ class SMap( EDMClass ):
             Wv       = W[ row, valid_i ]
             deltaSqr = power( B[ row, valid_i ] - projection_, 2 )
             self.variance[ row ] = sum( Wv * deltaSqr ) / sum( Wv )
+
+        # Fewer than E+1 effective neighbors : an under-determined fit
+        if self.warnUnderDetermined :
+            nUnderDetermined, nPredictions = SMapUnderDeterminedCounts(
+                                                 self.effectiveNeighbors,
+                                                 N_dim )
+            message = SMapUnderDeterminedMessage(
+                          f'{self.name}: Project()', N_dim,
+                          [ float( self.theta ) ], [ nUnderDetermined ],
+                          [ nPredictions ] )
+            if message :
+                warn( message )
 
     #-------------------------------------------------------------------
     def Solver( self, A, wB ) :
@@ -357,7 +387,8 @@ class SMap( EDMClass ):
                       generateSteps   = self.generateSteps,
                       generateConcat  = self.generateConcat,
                       ignoreNan       = self.ignoreNan,
-                      verbose         = self.verbose )
+                      verbose         = self.verbose,
+                      warnUnderDetermined = self.warnUnderDetermined )
 
             # 1) Generate prediction ----------------------------------
             G.Run()

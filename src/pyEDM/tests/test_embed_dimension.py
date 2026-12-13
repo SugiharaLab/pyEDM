@@ -2,8 +2,8 @@
 test_embed_dimension.py — EDM.EmbedDimension tests.
 """
 
+# Local modules
 import pyEDM as EDM
-
 from conftest import EmbedDimensionArgs, ValidData, GetMP_ContextName
 
 

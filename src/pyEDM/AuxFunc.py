@@ -3,24 +3,31 @@
    ComputeError    Pearson rho, RMSE, MAE, CAE
    Iterable        Is an object iterable?
    IsIterable      Is an object iterable and not a string?
+   FilterValidLib  Restrict library indices to validLib, validate size
+   ExclusionMask   Boolean mask of excluded (pred, lib) neighbor pairs
+   SMapEffectiveNeighbors      Effective neighbor count of S-Map weights
+   SMapUnderDeterminedCounts   Predictions with fewer than E+1 neighbors
+   SMapUnderDeterminedMessage  Warning text for those predictions
    SurrogateData   ebisuzaki, random shuffle, seasonal
    PlotObsPred     Plot observations & predictions
    PlotCoef        Plot s-map coefficients
    Examples        Canonical examples
 '''
 
-# python modules
-from math   import floor, pi, sqrt, cos
+# Python distribution modules
+from math   import floor, pi, cos
 from cmath  import exp
 from random import sample, uniform, normalvariate
 
-# package modules
+# Community modules
 from numpy             import absolute, any, arange, corrcoef, fft, isfinite
-from numpy             import mean, max, nan, ptp, std, sqrt, zeros
-from pandas            import DataFrame, read_csv
+from numpy             import mean, nan, ptp, std, sqrt, zeros
+from numpy             import array, asarray, broadcast_shapes, full, isin
+from pandas            import DataFrame
 from scipy.interpolate import UnivariateSpline
-from matplotlib.pyplot import show, axhline
+from matplotlib.pyplot import show
 
+# Local modules
 import pyEDM.API as EDM
 from .LoadData import sampleData
 
@@ -80,6 +87,148 @@ def IsIterable( obj ):
         else :
             return True
     return False
+
+#------------------------------------------------------------------------
+#------------------------------------------------------------------------
+def FilterValidLib( libIndex, validLib, nData, knn, caller ):
+    '''Restrict library row indices to those flagged in validLib.
+
+       libIndex : library row indices (lib_i), order is preserved
+       validLib : boolean vector over all nData data rows
+       nData    : number of data rows, validLib is indexed against it
+       knn      : minimum valid library size : knn neighbors must exist
+       caller   : label prefixed to errors, e.g. "SMap: FindNeighbors()",
+                  so the message names the routine the user is running
+
+       Returns ndarray of valid library indices. Raises ValueError if
+       none remain, or if fewer than knn remain.
+    '''
+    # validLib boolean vector -> data row indices
+    validLibIndex = arange( nData )[ validLib ]
+
+    # isin keeps libIndex order and is O(N log N), not O(N^2) as the
+    # equivalent `i in validLibIndex` list comprehension.
+    libArray   = array( libIndex, dtype = int )
+    libIndexOK = libArray[ isin( libArray, validLibIndex ) ]
+
+    if len( libIndexOK ) == 0 :
+        raise ValueError(
+            f'{caller} : '
+            'No valid library points found. '
+            'All library points excluded by validLib.' )
+
+    if len( libIndexOK ) < knn :
+        # Invalid embedding/library specification.
+        # The valid library (after validLib / nan removal) has fewer than
+        # knn points: knn nearest neighbors do not exist for any prediction.
+        raise ValueError(
+            f'{caller} : valid library size '
+            f'{len( libIndexOK )} is less than knn={knn}. '
+            'Reduce knn to at most the valid library size, or widen '
+            'validLib / check the library for nan.' )
+
+    return libIndexOK
+
+#------------------------------------------------------------------------
+#------------------------------------------------------------------------
+def ExclusionMask( predIndex, libIndex, exclusionRadius, libOverlap ):
+    '''Boolean mask, True where a (pred, lib) pair is excluded as neighbor.
+
+       predIndex       : (N_pred,) prediction row indices
+       libIndex        : library row indices : (N_lib,) to mask against
+                         every library row, or (N_pred, k) neighbor rows
+       exclusionRadius : > 0 excludes |pred - lib| <= exclusionRadius,
+                         which also removes the self-match. Callers pass
+                         0 when radius exclusion is not needed.
+       libOverlap      : if exclusionRadius is 0, exclude only the
+                         self-match ( pred == lib ) when lib and pred overlap
+
+       Returns mask of shape ( N_pred, N_lib ) or ( N_pred, k ). All False
+       if neither exclusion applies.
+    '''
+    predCol  = asarray( predIndex )[ :, None ]  # (N_pred, 1) broadcasts
+    libIndex = asarray( libIndex )
+
+    if exclusionRadius > 0 :
+        return absolute( predCol - libIndex ) <= exclusionRadius
+
+    if libOverlap :
+        return predCol == libIndex
+
+    return zeros( broadcast_shapes( predCol.shape, libIndex.shape ),
+                  dtype = bool )
+
+#------------------------------------------------------------------------
+#------------------------------------------------------------------------
+def SMapEffectiveNeighbors( weights ):
+    '''Effective number of neighbors (sum w)^2 / sum w^2 of S-Map weights.
+
+       weights : (N_pred, k) S-Map weights, zero for slots that carry no
+                 fit : padding, excluded pairs, nan targets.
+
+       The count of neighbors that carry each local linear fit. Equal
+       weights give the neighbor count, a single dominant weight gives 1.
+       Below E+1 the local model has more coefficients than effective data
+       points : it is under-determined. nan where every weight is 0.
+    '''
+    weights   = asarray( weights, dtype = float )
+    weightSum = weights.sum( axis = -1 )
+    sqrSum    = ( weights * weights ).sum( axis = -1 )
+    carried   = sqrSum > 0
+
+    effective = full( sqrSum.shape, nan )
+    effective[ carried ] = weightSum[ carried ] ** 2 / sqrSum[ carried ]
+
+    return effective
+
+#------------------------------------------------------------------------
+#------------------------------------------------------------------------
+def SMapUnderDeterminedCounts( effective, nDim ):
+    '''( nUnderDetermined, nPredictions ) along the last axis of effective
+       neighbors.
+
+       nUnderDetermined : predictions with fewer than nDim = E+1 effective
+                          neighbors
+       nPredictions     : predictions made, finite effective neighbors. nan
+                          entries are predictions that were not made.
+    '''
+    effective = asarray( effective )
+    return ( effective < nDim ).sum( axis = -1 ), \
+           isfinite( effective ).sum( axis = -1 )
+
+#------------------------------------------------------------------------
+#------------------------------------------------------------------------
+def SMapUnderDeterminedMessage( label, nDim, thetas, nUnderDetermined,
+                                nPredictions, maxListed = 5 ):
+    '''Warning text for S-Map predictions with fewer than E+1 effective
+       neighbors, or None if there are none.
+
+       label            : routine named in the message, e.g.
+                          "SMap: Project()"
+       nDim             : E+1
+       thetas           : theta of each entry of the two counts
+       nUnderDetermined : predictions with fewer than nDim effective
+                          neighbors, for each theta
+       nPredictions     : predictions made, for each theta
+       maxListed        : thetas named, the rest are elided
+    '''
+    nUnderDetermined = asarray( nUnderDetermined ).ravel()
+    nPredictions     = asarray( nPredictions ).ravel()
+    affected         = nUnderDetermined.nonzero()[ 0 ]
+
+    if not len( affected ) :
+        return None
+
+    listed = [ f'theta={thetas[ i ]:g} : {nUnderDetermined[ i ]} of '
+               f'{nPredictions[ i ]}'
+               for i in affected[ : maxListed ] ]
+    if len( affected ) > maxListed :
+        listed.append( f'... {len( affected ) - maxListed} more thetas' )
+
+    return ( f'{label} : predictions with fewer than E+1 = {nDim} '
+             'effective neighbors, the local fit is under-determined and '
+             'its coefficients are not meaningful '
+             f'( {"; ".join( listed )} ). Consider a smaller theta.' )
 
 #------------------------------------------------------------------------
 #------------------------------------------------------------------------

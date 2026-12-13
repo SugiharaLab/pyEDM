@@ -2,8 +2,8 @@
 test_predict_interval.py — EDM.PredictInterval tests.
 """
 
+# Local modules
 import pyEDM as EDM
-
 from conftest import PredictIntervalArgs, ValidData, GetMP_ContextName
 
 

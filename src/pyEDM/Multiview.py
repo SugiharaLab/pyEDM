@@ -1,17 +1,15 @@
 
-# python modules
+# Python distribution modules
 from multiprocessing import get_context
 from math import floor, sqrt
 from warnings import warn
 from itertools import combinations, repeat
 
-# package modules
+# Community modules
 from numpy import argsort, array
 
-# local modules
-from .Simplex import Simplex as SimplexClass
-from .AuxFunc import ComputeError, IsIterable
-
+# Local modules
+from .AuxFunc import IsIterable
 import pyEDM.API      as API
 import pyEDM.PoolFunc as PoolFunc
 

@@ -1,13 +1,16 @@
 #! /usr/bin/env python3
 
+# Python distribution modules
 from datetime        import datetime
 from argparse        import ArgumentParser
 from multiprocessing import get_context
 from itertools       import repeat
 
+# Community modules
 from   pandas import read_csv
 import matplotlib.pyplot as plt
 
+# Local modules
 from pyEDM import SMap, sampleData
 
 #----------------------------------------------------------------------------

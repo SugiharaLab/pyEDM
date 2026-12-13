@@ -1,8 +1,8 @@
-# python modules
+# Python distribution modules
 import datetime as dt
 from warnings import warn
 
-# package modules
+# Community modules
 from pandas import DataFrame
 from numpy  import append, arange, array, empty, floating, full, integer, nan
 
@@ -306,7 +306,8 @@ def AddTime( self, Tp_magnitude, outSize_fit, obs_i, obsOut_i ) :
         # observation, continuing from the last observed time.
         nExtend = outSize_fit - obsOut_i[-1] - 1
         if nExtend > 0 :
-            newTimes = self.time[ obs_i[-1] ] + deltaT * arange( 1, nExtend + 1 )
+            newTimes = self.time[ obs_i[-1] ] + \
+                       deltaT * arange( 1, nExtend + 1 )
             timeOut[ -nExtend : ] = newTimes
 
     elif self.Tp < 0 :

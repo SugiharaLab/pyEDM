@@ -2,6 +2,10 @@
 test_embed.py — EDM.Embed tests.
 """
 
+# Python distribution modules
+import os
+
+# Local modules
 import pyEDM as EDM
 from conftest import EmbedArgs
 
@@ -39,8 +43,9 @@ def test_embed_include_time():
 
 
 def test_embed_from_file():
-    '''Embed reading from file path (must run from pyEDM tests/ directory)'''
-    EDM.Embed( pathIn   = '../data/',
+    '''Embed reading from file path, relative to this test file'''
+    dataDir = os.path.join( os.path.dirname( __file__ ), '..', 'data' )
+    EDM.Embed( pathIn   = dataDir + os.sep,
                dataFile = 'circle.csv',
                E        = 3,
                tau      = -1,

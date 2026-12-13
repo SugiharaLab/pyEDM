@@ -1,9 +1,11 @@
 #! /usr/bin/env python3
 
+# Community modules
 from sklearn.linear_model import LinearRegression, Ridge, Lasso, ElasticNet
 from sklearn.linear_model import SGDRegressor, Lars, LassoLars
 from sklearn.linear_model import RidgeCV, LassoCV, ElasticNetCV
 
+# Local modules
 import pyEDM as EDM
 
 #------------------------------------------------------------
